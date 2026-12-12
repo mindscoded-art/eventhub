@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.datetime_utils import ensure_utc
+from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.models.event import Event
 from app.repositories.event_repository import EventRepository
 from app.schemas.event import EventCreate, EventUpdate
@@ -33,6 +34,15 @@ class EventService:
         max_price: float | None = None,
         include_past: bool = False,
     ) -> list[Event]:
+        if min_price is not None and max_price is not None and min_price > max_price:
+            raise AppError("min_price cannot be greater than max_price", status_code=400)
+        if (
+            start_date is not None
+            and end_date is not None
+            and ensure_utc(start_date) > ensure_utc(end_date)
+        ):
+            raise AppError("start_date cannot be later than end_date", status_code=400)
+
         return self.event_repo.search(
             name=name,
             venue=venue,

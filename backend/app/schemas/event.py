@@ -1,6 +1,7 @@
+import math
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from app.core.datetime_utils import ensure_utc
 
@@ -26,6 +27,12 @@ def _clean_category(value: str) -> str:
     return cleaned
 
 
+def _validate_finite_price(value: float) -> float:
+    if not math.isfinite(value):
+        raise ValueError("Ticket price must be a finite number")
+    return round(float(value), 2)
+
+
 class EventBase(BaseModel):
     """Shared validation rules for event payloads."""
 
@@ -35,7 +42,7 @@ class EventBase(BaseModel):
     category: str = Field(..., min_length=2, max_length=80)
     date_time: datetime
     ticket_price: float = Field(..., ge=0)
-    seats_available: int = Field(..., ge=0)
+    seats_available: StrictInt = Field(..., ge=0)
 
     @field_validator("event_code")
     @classmethod
@@ -51,6 +58,11 @@ class EventBase(BaseModel):
     @classmethod
     def normalize_category(cls, value: str) -> str:
         return _clean_category(value)
+
+    @field_validator("ticket_price")
+    @classmethod
+    def validate_ticket_price(cls, value: float) -> float:
+        return _validate_finite_price(value)
 
     @field_validator("date_time")
     @classmethod
@@ -71,7 +83,15 @@ class EventUpdate(BaseModel):
     category: str | None = Field(default=None, min_length=2, max_length=80)
     date_time: datetime | None = None
     ticket_price: float | None = Field(default=None, ge=0)
-    seats_available: int | None = Field(default=None, ge=0)
+    seats_available: StrictInt | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> "EventUpdate":
+        # Partial updates may omit fields, but explicitly setting a required field to null is invalid.
+        for field_name in self.model_fields_set:
+            if getattr(self, field_name) is None:
+                raise ValueError(f"Field '{field_name}' cannot be null")
+        return self
 
     @field_validator("event_code")
     @classmethod
@@ -87,6 +107,11 @@ class EventUpdate(BaseModel):
     @classmethod
     def normalize_category(cls, value: str | None) -> str | None:
         return _clean_category(value) if value is not None else None
+
+    @field_validator("ticket_price")
+    @classmethod
+    def validate_ticket_price(cls, value: float | None) -> float | None:
+        return _validate_finite_price(value) if value is not None else None
 
     @field_validator("date_time")
     @classmethod
