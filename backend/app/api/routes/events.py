@@ -6,8 +6,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_admin
 from app.db.session import get_db
 from app.models.user import User
+from app.repositories.booking_repository import BookingRepository
 from app.repositories.event_repository import EventRepository
+from app.schemas.booking import AddSeatsRequest, BookingResponse, BookTicketsRequest
 from app.schemas.event import EventCreate, EventResponse, EventUpdate
+from app.services.booking_service import BookingService
 from app.services.event_service import EventService
 
 router = APIRouter(prefix="/api/events", tags=["Events"])
@@ -15,6 +18,10 @@ router = APIRouter(prefix="/api/events", tags=["Events"])
 
 def _get_event_service(db: Session = Depends(get_db)) -> EventService:
     return EventService(EventRepository(db))
+
+
+def _get_booking_service(db: Session = Depends(get_db)) -> BookingService:
+    return BookingService(BookingRepository(db), EventRepository(db))
 
 
 @router.post("", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
@@ -88,3 +95,27 @@ def delete_event(
 ) -> None:
     """Delete an event by ID (Admin only)."""
     service.delete_event(event_id)
+
+
+@router.post("/{event_id}/book", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
+def book_event_tickets(
+    event_id: int,
+    payload: BookTicketsRequest,
+    current_user: User = Depends(get_current_user),
+    service: BookingService = Depends(_get_booking_service),
+) -> BookingResponse:
+    """Book tickets for an upcoming event."""
+    booking = service.book_tickets(current_user, event_id, payload.tickets)
+    return BookingResponse.model_validate(booking)
+
+
+@router.post("/{event_id}/add-seats", response_model=EventResponse)
+def add_event_seats(
+    event_id: int,
+    payload: AddSeatsRequest,
+    _admin: User = Depends(require_admin),
+    service: BookingService = Depends(_get_booking_service),
+) -> EventResponse:
+    """Increase available seat capacity for an event (Admin only)."""
+    event = service.add_seats(event_id, payload.seats)
+    return EventResponse.model_validate(event)
