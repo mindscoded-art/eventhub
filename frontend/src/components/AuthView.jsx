@@ -1,15 +1,22 @@
 import { useState } from "react";
 import { Ticket, Lock, Mail, User, Sparkles, ArrowRight } from "lucide-react";
 
-export function AuthView({ onLogin, onRegister, loading, error }) {
+export function AuthView({ onLogin, onRegister, onClearError, loading, error }) {
   const [mode, setMode] = useState("login");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setSuccessMsg("");
+    onClearError?.();
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setSuccessMsg("");
     if (mode === "login") {
       await onLogin({ email, password });
@@ -23,23 +30,23 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
   };
 
   const fillDemo = (demoEmail, demoPass) => {
-    setMode("login");
+    switchMode("login");
     setEmail(demoEmail);
     setPassword(demoPass);
   };
 
   return (
-    <div className="min-h-screen relative overflow-hidden flex items-center justify-center px-4 py-12">
+    <div className="min-h-screen relative overflow-hidden flex items-center justify-center px-4 py-10 sm:py-12">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(99,102,241,0.22),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(16,185,129,0.18),_transparent_40%)] pointer-events-none" />
 
       <div className="relative z-10 w-full max-w-5xl grid lg:grid-cols-2 gap-8 items-center">
         {/* Left Hero Pitch */}
-        <div className="space-y-6 text-left">
+        <div className="space-y-6 text-left min-w-0">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-400/25 text-indigo-300 text-xs font-semibold tracking-wide uppercase">
             <Sparkles className="w-3.5 h-3.5" />
             EventHub Ticketing Platform
           </div>
-          <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
             Reserve unforgettable{" "}
             <span className="bg-gradient-to-r from-indigo-400 via-violet-400 to-emerald-400 bg-clip-text text-transparent">
               live experiences
@@ -52,7 +59,7 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
 
           <div className="glass-panel rounded-2xl p-4 space-y-3 max-w-md">
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Quick Demo Credentials
+              Quick Demo Credentials (requires SEED_DEMO_DATA=true)
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -74,10 +81,10 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
         </div>
 
         {/* Right Auth Card */}
-        <div className="glass-panel rounded-3xl p-7 sm:p-9 shadow-2xl">
+        <div className="glass-panel rounded-3xl p-6 sm:p-9 shadow-2xl min-w-0">
           <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/25">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/25 shrink-0">
                 <Ticket className="w-5 h-5 text-white" />
               </div>
               <div>
@@ -96,7 +103,7 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
           <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900/90 rounded-xl mb-6 border border-slate-800">
             <button
               type="button"
-              onClick={() => setMode("login")}
+              onClick={() => switchMode("login")}
               className={`py-2 rounded-lg text-sm font-semibold transition cursor-pointer ${
                 mode === "login"
                   ? "bg-indigo-600 text-white shadow"
@@ -107,7 +114,7 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
             </button>
             <button
               type="button"
-              onClick={() => setMode("register")}
+              onClick={() => switchMode("register")}
               className={`py-2 rounded-lg text-sm font-semibold transition cursor-pointer ${
                 mode === "register"
                   ? "bg-indigo-600 text-white shadow"
@@ -119,12 +126,18 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
           </div>
 
           {error && (
-            <div className="mb-4 rounded-xl bg-rose-500/15 border border-rose-500/30 px-4 py-3 text-sm text-rose-200">
+            <div
+              role="alert"
+              className="mb-4 rounded-xl bg-rose-500/15 border border-rose-500/30 px-4 py-3 text-sm text-rose-200"
+            >
               {error}
             </div>
           )}
           {successMsg && (
-            <div className="mb-4 rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-4 py-3 text-sm text-emerald-200">
+            <div
+              role="status"
+              className="mb-4 rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-4 py-3 text-sm text-emerald-200"
+            >
               {successMsg}
             </div>
           )}
@@ -132,12 +145,13 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === "register" && (
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                <label htmlFor="auth-full-name" className="block text-xs font-medium text-slate-300 mb-1.5">
                   Full Name
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                   <input
+                    id="auth-full-name"
                     type="text"
                     required
                     minLength={2}
@@ -151,12 +165,13 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
             )}
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="auth-email" className="block text-xs font-medium text-slate-300 mb-1.5">
                 Email Address
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                 <input
+                  id="auth-email"
                   type="email"
                   required
                   value={email}
@@ -168,15 +183,17 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="auth-password" className="block text-xs font-medium text-slate-300 mb-1.5">
                 Password
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                 <input
+                  id="auth-password"
                   type="password"
                   required
                   minLength={6}
+                  maxLength={72}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -188,7 +205,7 @@ export function AuthView({ onLogin, onRegister, loading, error }) {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-semibold text-sm shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 transition disabled:opacity-60 cursor-pointer"
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-semibold text-sm shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2 transition disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {loading
                 ? "Please wait..."

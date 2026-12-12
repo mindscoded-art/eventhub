@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sparkles, CheckCircle2, AlertCircle } from "lucide-react";
 import { api } from "./api/client";
 import { AuthView } from "./components/AuthView";
@@ -21,6 +21,18 @@ const INITIAL_FILTERS = {
 
 const TOKEN_STORAGE_KEY = "eventhub_token";
 
+function buildSearchQuery(rawFilters) {
+  return {
+    ...rawFilters,
+    start_date: rawFilters.start_date
+      ? new Date(rawFilters.start_date).toISOString()
+      : "",
+    end_date: rawFilters.end_date
+      ? new Date(rawFilters.end_date).toISOString()
+      : "",
+  };
+}
+
 export function App() {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY) || "");
   const [user, setUser] = useState(null);
@@ -32,6 +44,7 @@ export function App() {
   const [adminEvents, setAdminEvents] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const filtersRef = useRef(INITIAL_FILTERS);
 
   const [eventsLoading, setEventsLoading] = useState(false);
   const [bookingsLoading, setBookingsLoading] = useState(false);
@@ -39,7 +52,13 @@ export function App() {
   const [cancellingId, setCancellingId] = useState(null);
 
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [bookingError, setBookingError] = useState("");
   const [toast, setToast] = useState(null);
+
+  const updateFilters = useCallback((nextFilters) => {
+    filtersRef.current = nextFilters;
+    setFilters(nextFilters);
+  }, []);
 
   const showToast = useCallback((type, message) => {
     setToast({ type, message });
@@ -48,23 +67,50 @@ export function App() {
     }, 4500);
   }, []);
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback((reason = "") => {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     setToken("");
     setUser(null);
     setEvents([]);
     setAdminEvents([]);
     setBookings([]);
+    setSelectedEvent(null);
+    setBookingError("");
+    setToast(null);
+    updateFilters(INITIAL_FILTERS);
     setActiveTab("events");
+    setAuthError(reason);
+  }, [updateFilters]);
+
+  const handleRequestError = useCallback(
+    (err, { setInlineError } = {}) => {
+      if (err?.status === 401) {
+        handleLogout("Your session has expired. Please sign in again.");
+        return;
+      }
+      if (setInlineError) {
+        setInlineError(err.message);
+      }
+      showToast("error", err.message);
+    },
+    [handleLogout, showToast]
+  );
+
+  const fetchFilteredEvents = useCallback(async (activeToken, activeFilters) => {
+    const query = buildSearchQuery(activeFilters);
+    const hasAnyFilter = Object.values(query).some((val) => val !== "");
+    return hasAnyFilter
+      ? api.searchEvents(activeToken, query)
+      : api.listEvents(activeToken, false);
   }, []);
 
   const loadDashboardData = useCallback(
-    async (activeToken, currentUser) => {
+    async (activeToken, currentUser, activeFilters = filtersRef.current) => {
       setEventsLoading(true);
       setBookingsLoading(true);
       try {
         const [upcomingList, myBookings] = await Promise.all([
-          api.listEvents(activeToken, false),
+          fetchFilteredEvents(activeToken, activeFilters),
           api.getMyBookings(activeToken),
         ]);
         setEvents(upcomingList);
@@ -75,17 +121,13 @@ export function App() {
           setAdminEvents(allList);
         }
       } catch (err) {
-        if (err.status === 401) {
-          handleLogout();
-        } else {
-          showToast("error", err.message);
-        }
+        handleRequestError(err);
       } finally {
         setEventsLoading(false);
         setBookingsLoading(false);
       }
     },
-    [handleLogout, showToast]
+    [fetchFilteredEvents, handleRequestError]
   );
 
   useEffect(() => {
@@ -96,11 +138,13 @@ export function App() {
         const profile = await api.getMe(token);
         if (!cancelled) {
           setUser(profile);
-          await loadDashboardData(token, profile);
+          await loadDashboardData(token, profile, filtersRef.current);
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          handleLogout();
+          handleLogout(
+            err?.status === 401 ? "Your session has expired. Please sign in again." : ""
+          );
         }
       }
     })();
@@ -110,6 +154,7 @@ export function App() {
   }, [token, loadDashboardData, handleLogout]);
 
   const handleLogin = async (credentials) => {
+    if (authLoading) return;
     setAuthLoading(true);
     setAuthError("");
     try {
@@ -126,6 +171,7 @@ export function App() {
   };
 
   const handleRegister = async (payload) => {
+    if (authLoading) return false;
     setAuthLoading(true);
     setAuthError("");
     try {
@@ -142,41 +188,34 @@ export function App() {
   const handleSearch = async (overrideFilters = filters) => {
     setEventsLoading(true);
     try {
-      const query = {
-        ...overrideFilters,
-        start_date: overrideFilters.start_date
-          ? new Date(overrideFilters.start_date).toISOString()
-          : "",
-        end_date: overrideFilters.end_date
-          ? new Date(overrideFilters.end_date).toISOString()
-          : "",
-      };
-      const hasAnyFilter = Object.values(query).some((val) => val !== "");
-      const results = hasAnyFilter
-        ? await api.searchEvents(token, query)
-        : await api.listEvents(token, false);
+      const results = await fetchFilteredEvents(token, overrideFilters);
       setEvents(results);
     } catch (err) {
-      showToast("error", err.message);
+      handleRequestError(err);
     } finally {
       setEventsLoading(false);
     }
   };
 
   const handleResetFilters = async () => {
-    setFilters(INITIAL_FILTERS);
+    updateFilters(INITIAL_FILTERS);
     await handleSearch(INITIAL_FILTERS);
   };
 
   const handleBookTickets = async (eventId, tickets) => {
+    if (submitting) return false;
     setSubmitting(true);
+    setBookingError("");
     try {
       await api.bookTickets(token, eventId, tickets);
       showToast("success", `Successfully booked ${tickets} ticket(s)!`);
-      await loadDashboardData(token, user);
+      await loadDashboardData(token, user, filtersRef.current);
       return true;
     } catch (err) {
-      showToast("error", err.message);
+      handleRequestError(err, { setInlineError: setBookingError });
+      if (err?.status !== 401) {
+        await loadDashboardData(token, user, filtersRef.current);
+      }
       return false;
     } finally {
       setSubmitting(false);
@@ -184,27 +223,29 @@ export function App() {
   };
 
   const handleCancelBooking = async (bookingId) => {
+    if (cancellingId !== null) return;
     setCancellingId(bookingId);
     try {
       await api.cancelBooking(token, bookingId);
       showToast("success", "Booking cancelled and seats restored.");
-      await loadDashboardData(token, user);
+      await loadDashboardData(token, user, filtersRef.current);
     } catch (err) {
-      showToast("error", err.message);
+      handleRequestError(err);
     } finally {
       setCancellingId(null);
     }
   };
 
   const handleCreateEvent = async (payload) => {
+    if (submitting) return false;
     setSubmitting(true);
     try {
       await api.createEvent(token, payload);
       showToast("success", "New event published!");
-      await loadDashboardData(token, user);
+      await loadDashboardData(token, user, filtersRef.current);
       return true;
     } catch (err) {
-      showToast("error", err.message);
+      handleRequestError(err);
       return false;
     } finally {
       setSubmitting(false);
@@ -212,14 +253,15 @@ export function App() {
   };
 
   const handleUpdateEvent = async (eventId, payload) => {
+    if (submitting) return false;
     setSubmitting(true);
     try {
       await api.updateEvent(token, eventId, payload);
       showToast("success", "Event updated successfully!");
-      await loadDashboardData(token, user);
+      await loadDashboardData(token, user, filtersRef.current);
       return true;
     } catch (err) {
-      showToast("error", err.message);
+      handleRequestError(err);
       return false;
     } finally {
       setSubmitting(false);
@@ -230,9 +272,11 @@ export function App() {
     try {
       await api.deleteEvent(token, eventId);
       showToast("success", "Event deleted.");
-      await loadDashboardData(token, user);
+      await loadDashboardData(token, user, filtersRef.current);
+      return true;
     } catch (err) {
-      showToast("error", err.message);
+      handleRequestError(err);
+      return false;
     }
   };
 
@@ -240,10 +284,10 @@ export function App() {
     try {
       await api.addSeats(token, eventId, seats);
       showToast("success", `Added ${seats} seats!`);
-      await loadDashboardData(token, user);
+      await loadDashboardData(token, user, filtersRef.current);
       return true;
     } catch (err) {
-      showToast("error", err.message);
+      handleRequestError(err);
       return false;
     }
   };
@@ -253,6 +297,7 @@ export function App() {
       <AuthView
         onLogin={handleLogin}
         onRegister={handleRegister}
+        onClearError={() => setAuthError("")}
         loading={authLoading}
         error={authError}
       />
@@ -262,17 +307,18 @@ export function App() {
   const totalSeatsLeft = events.reduce((sum, ev) => sum + ev.seats_available, 0);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-slate-950 text-slate-100 overflow-x-hidden">
       <Navbar
         user={user}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onLogout={handleLogout}
+        onLogout={() => handleLogout("")}
       />
 
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 max-w-sm">
           <div
+            role="status"
             className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-2xl border text-sm font-medium ${
               toast.type === "success"
                 ? "bg-emerald-950/95 border-emerald-500/40 text-emerald-200"
@@ -326,7 +372,7 @@ export function App() {
 
             <SearchFilterBar
               filters={filters}
-              onChange={setFilters}
+              onChange={updateFilters}
               onSearch={() => handleSearch(filters)}
               onReset={handleResetFilters}
               loading={eventsLoading}
@@ -349,7 +395,10 @@ export function App() {
                   <EventCard
                     key={ev.id}
                     event={ev}
-                    onBookClick={(selected) => setSelectedEvent(selected)}
+                    onBookClick={(selected) => {
+                      setBookingError("");
+                      setSelectedEvent(selected);
+                    }}
                   />
                 ))}
               </div>
@@ -380,9 +429,13 @@ export function App() {
 
       <BookTicketsModal
         event={selectedEvent}
-        onClose={() => setSelectedEvent(null)}
+        onClose={() => {
+          setBookingError("");
+          setSelectedEvent(null);
+        }}
         onConfirm={handleBookTickets}
         submitting={submitting}
+        apiError={bookingError}
       />
     </div>
   );

@@ -35,8 +35,10 @@ export function Navbar({ user, activeTab, onTabChange, onLogout }) {
               <button
                 key={item.id}
                 type="button"
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
                 onClick={() => onTabChange(item.id)}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
+                className={`flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
                   active
                     ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/20"
                     : "text-slate-300 hover:text-white hover:bg-slate-800/70"
@@ -62,6 +64,7 @@ export function Navbar({ user, activeTab, onTabChange, onLogout }) {
             type="button"
             onClick={onLogout}
             title="Sign Out"
+            aria-label="Sign Out"
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-300 hover:text-white text-sm font-medium transition cursor-pointer"
           >
             <LogOut className="w-4 h-4" />

@@ -1,4 +1,5 @@
-const API_BASE = "/api";
+const rawBaseUrl = import.meta.env?.VITE_API_BASE_URL || "/api";
+export const API_BASE = rawBaseUrl.replace(/\/+$/, "") || "/api";
 
 export class ApiError extends Error {
   constructor(message, status) {
