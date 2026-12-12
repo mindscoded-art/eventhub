@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import auth
+from app.api.routes import auth, events
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.db.base import Base
@@ -54,6 +54,7 @@ def create_app(seed_on_startup: bool = True) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(auth.router)
+    app.include_router(events.router)
 
     return app
 
