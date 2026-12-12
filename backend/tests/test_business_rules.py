@@ -145,3 +145,38 @@ class TestEdgeCasesAndIntegrity:
         assert UserRepository(db_session).get_by_email("admin@eventhub.com") is not None
         assert UserRepository(db_session).get_by_email("suyash@eventhub.com") is not None
         assert len(EventRepository(db_session).list_events(include_past=True)) == 5
+
+    def test_fresh_sqlite_database_has_monetary_columns_and_constraints(
+        self, tmp_path
+    ) -> None:
+        from sqlalchemy import create_engine, inspect
+        from app.db.base import Base
+
+        db_file = tmp_path / "fresh_schema.db"
+        engine = create_engine(f"sqlite:///{db_file}")
+        try:
+            Base.metadata.create_all(bind=engine)
+            inspector = inspect(engine)
+
+            event_cols = {col["name"]: col for col in inspector.get_columns("events")}
+            booking_cols = {col["name"]: col for col in inspector.get_columns("bookings")}
+            assert "NUMERIC" in str(event_cols["ticket_price"]["type"]).upper()
+            assert "NUMERIC" in str(booking_cols["total_price"]["type"]).upper()
+
+            event_checks = {ck["name"] for ck in inspector.get_check_constraints("events")}
+            booking_checks = {ck["name"] for ck in inspector.get_check_constraints("bookings")}
+            assert {
+                "ck_events_ticket_price_non_negative",
+                "ck_events_seats_non_negative",
+            }.issubset(event_checks)
+            assert {
+                "ck_bookings_tickets_positive",
+                "ck_bookings_total_price_non_negative",
+                "ck_bookings_status_valid",
+            }.issubset(booking_checks)
+
+            booking_fks = inspector.get_foreign_keys("bookings")
+            event_fk = next(fk for fk in booking_fks if fk["referred_table"] == "events")
+            assert event_fk["options"].get("ondelete") == "RESTRICT"
+        finally:
+            engine.dispose()

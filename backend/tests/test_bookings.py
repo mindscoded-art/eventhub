@@ -245,6 +245,49 @@ class TestAddSeats:
         assert resp.status_code == 201
         assert resp.json()["total_price"] == 139.93
 
+    def test_booking_rejects_event_moved_to_past_before_atomic_deduction(
+        self,
+        db_session,
+        regular_user,
+        admin_headers: dict[str, str],
+        client: TestClient,
+        monkeypatch,
+    ) -> None:
+        event = _create_event(client, admin_headers, event_code="INTERLEAVE-PAST", seats_available=10)
+
+        from sqlalchemy import update
+        from app.models.event import Event
+        from app.core.exceptions import AppError
+        from app.repositories.booking_repository import BookingRepository
+        from app.repositories.event_repository import EventRepository
+        from app.services.booking_service import BookingService
+        import pytest
+
+        booking_repo = BookingRepository(db_session)
+        event_repo = EventRepository(db_session)
+        service = BookingService(booking_repo, event_repo)
+
+        orig_decrement = event_repo.decrement_seats_atomically
+
+        def move_to_past_then_decrement(event_id: int, tickets: int, **kwargs):
+            # Simulate concurrent admin update moving event start time into the past
+            db_session.execute(
+                update(Event)
+                .where(Event.id == event_id)
+                .values(date_time=datetime.now(timezone.utc) - timedelta(minutes=5))
+            )
+            return orig_decrement(event_id, tickets, **kwargs)
+
+        monkeypatch.setattr(event_repo, "decrement_seats_atomically", move_to_past_then_decrement)
+
+        with pytest.raises(AppError, match="past|available|cannot"):
+            service.book_tickets(regular_user, event["id"], 2)
+
+        db_session.expire_all()
+        persisted = event_repo.get_by_id(event["id"])
+        assert persisted is not None
+        assert persisted.seats_available == 10
+
 
 class TestMyBookingsAndCancellation:
     """Tests for GET /api/bookings/me and POST /api/bookings/{id}/cancel."""
@@ -372,3 +415,58 @@ class TestMyBookingsAndCancellation:
         )
         assert cancel_resp.status_code == 400
         assert "started" in cancel_resp.json()["detail"].lower()
+
+    def test_cancel_rejects_event_moved_to_past_before_atomic_cancellation(
+        self,
+        db_session,
+        regular_user,
+        admin_headers: dict[str, str],
+        user_headers: dict[str, str],
+        client: TestClient,
+        monkeypatch,
+    ) -> None:
+        event = _create_event(
+            client,
+            admin_headers,
+            event_code="CAN-RACE-PAST",
+            date_time=_future_iso(3),
+            seats_available=10,
+        )
+        booking = client.post(
+            f"/api/events/{event['id']}/book",
+            json={"tickets": 2},
+            headers=user_headers,
+        ).json()
+
+        from sqlalchemy import update
+        from app.models.event import Event
+        from app.core.exceptions import AppError
+        from app.repositories.booking_repository import BookingRepository
+        from app.repositories.event_repository import EventRepository
+        from app.services.booking_service import BookingService
+        import pytest
+
+        booking_repo = BookingRepository(db_session)
+        event_repo = EventRepository(db_session)
+        service = BookingService(booking_repo, event_repo)
+
+        orig_mark = booking_repo.mark_cancelled_atomically
+
+        def move_to_past_then_cancel(booking_id: int, user_id: int, **kwargs):
+            db_session.execute(
+                update(Event)
+                .where(Event.id == event["id"])
+                .values(date_time=datetime.now(timezone.utc) - timedelta(minutes=5))
+            )
+            return orig_mark(booking_id, user_id, **kwargs)
+
+        monkeypatch.setattr(booking_repo, "mark_cancelled_atomically", move_to_past_then_cancel)
+
+        with pytest.raises(AppError, match="started|cancelled|past"):
+            service.cancel_booking(regular_user, booking["id"])
+
+        db_session.expire_all()
+        persisted_booking = booking_repo.get_by_id(booking["id"])
+        persisted_event = event_repo.get_by_id(event["id"])
+        assert persisted_booking is not None and persisted_booking.status == "confirmed"
+        assert persisted_event is not None and persisted_event.seats_available == 8

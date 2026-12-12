@@ -402,3 +402,22 @@ class TestEventSearch:
         )
         assert bad_date.status_code == 400
         assert "date" in bad_date.json()["detail"].lower()
+
+    def test_search_rejects_non_finite_price_parameters(
+        self, client: TestClient, user_headers: dict[str, str]
+    ) -> None:
+        for param, bad_val in [
+            ("min_price", "nan"),
+            ("max_price", "nan"),
+            ("min_price", "inf"),
+            ("max_price", "inf"),
+            ("min_price", "-inf"),
+        ]:
+            resp = client.get(
+                "/api/events/search",
+                params={param: bad_val},
+                headers=user_headers,
+            )
+            assert resp.status_code in (400, 422), (
+                f"Expected 400/422 for {param}={bad_val}, got {resp.status_code}"
+            )

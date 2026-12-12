@@ -366,3 +366,106 @@ class TestConcurrentInventoryAndCancellation:
             assert event.seats_available == 10
         finally:
             verify_session.close()
+
+    def test_concurrent_admin_price_and_date_update_during_booking_stays_consistent(
+        self, concurrent_session_factory: sessionmaker
+    ) -> None:
+        from decimal import Decimal
+
+        user_id, event_id = self._seed_event_and_user(
+            concurrent_session_factory, event_code="PRICE-RACE", seats=20
+        )
+        new_price = 999.0
+        barrier = threading.Barrier(2)
+
+        def admin_update() -> None:
+            session = concurrent_session_factory()
+            try:
+                service = EventService(EventRepository(session))
+                barrier.wait()
+                service.update_event(event_id, EventUpdate(ticket_price=new_price))
+            finally:
+                session.close()
+
+        def user_book() -> str:
+            session = concurrent_session_factory()
+            try:
+                user = session.get(User, user_id)
+                service = BookingService(
+                    BookingRepository(session), EventRepository(session)
+                )
+                barrier.wait()
+                booking = service.book_tickets(user, event_id, 2)
+                return str(Decimal(str(booking.total_price)))
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_admin = pool.submit(admin_update)
+            f_book = pool.submit(user_book)
+            f_admin.result()
+            total_str = f_book.result()
+
+        # Total booked price must match either the initial price (500*2=1000) or updated price (999*2=1998)
+        assert Decimal(total_str) in (Decimal("1000.00"), Decimal("1998.00"))
+
+    def test_concurrent_admin_moving_event_to_past_during_booking_and_cancel_stays_valid(
+        self, concurrent_session_factory: sessionmaker
+    ) -> None:
+        user_id, event_id = self._seed_event_and_user(
+            concurrent_session_factory, event_code="PAST-RACE", seats=20
+        )
+        # Create one initial booking to test concurrent cancellation vs moving event to past
+        setup_session = concurrent_session_factory()
+        try:
+            user = setup_session.get(User, user_id)
+            initial_booking = BookingService(
+                BookingRepository(setup_session), EventRepository(setup_session)
+            ).book_tickets(user, event_id, 2)
+            booking_id = initial_booking.id
+        finally:
+            setup_session.close()
+
+        barrier = threading.Barrier(2)
+        past_dt = datetime.now(timezone.utc) - timedelta(hours=1)
+
+        def admin_move_past() -> None:
+            session = concurrent_session_factory()
+            try:
+                service = EventService(EventRepository(session))
+                barrier.wait()
+                service.update_event(event_id, EventUpdate(date_time=past_dt))
+            finally:
+                session.close()
+
+        def user_cancel() -> str:
+            session = concurrent_session_factory()
+            try:
+                user = session.get(User, user_id)
+                service = BookingService(
+                    BookingRepository(session), EventRepository(session)
+                )
+                barrier.wait()
+                service.cancel_booking(user, booking_id)
+                return "cancelled"
+            except AppError:
+                return "rejected"
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_admin = pool.submit(admin_move_past)
+            f_cancel = pool.submit(user_cancel)
+            f_admin.result()
+            cancel_outcome = f_cancel.result()
+
+        assert cancel_outcome in ("cancelled", "rejected")
+        verify_session = concurrent_session_factory()
+        try:
+            event = EventRepository(verify_session).get_by_id(event_id)
+            booking = BookingRepository(verify_session).get_by_id(booking_id)
+            assert event is not None and booking is not None
+            expected_seats = 20 if cancel_outcome == "cancelled" else 18
+            assert event.seats_available == expected_seats
+        finally:
+            verify_session.close()
