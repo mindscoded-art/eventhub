@@ -1,3 +1,4 @@
+import math
 from datetime import datetime
 
 from app.core.datetime_utils import ensure_utc
@@ -34,6 +35,10 @@ class EventService:
         max_price: float | None = None,
         include_past: bool = False,
     ) -> list[Event]:
+        if (min_price is not None and not math.isfinite(min_price)) or (
+            max_price is not None and not math.isfinite(max_price)
+        ):
+            raise AppError("Price filters must be finite numbers", status_code=400)
         if min_price is not None and max_price is not None and min_price > max_price:
             raise AppError("min_price cannot be greater than max_price", status_code=400)
         if (

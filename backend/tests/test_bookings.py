@@ -280,7 +280,7 @@ class TestAddSeats:
 
         monkeypatch.setattr(event_repo, "decrement_seats_atomically", move_to_past_then_decrement)
 
-        with pytest.raises(AppError, match="past|available|cannot"):
+        with pytest.raises(AppError, match="started|past|available|cannot"):
             service.book_tickets(regular_user, event["id"], 2)
 
         db_session.expire_all()

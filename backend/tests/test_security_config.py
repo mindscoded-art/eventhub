@@ -63,7 +63,9 @@ class TestJwtAndConfigSecurity:
         monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
         monkeypatch.setenv("SECRET_KEY", "unit-test-only-secret-key-minimum-32-bytes!")
         monkeypatch.delenv("SEED_DEMO_DATA", raising=False)
-        get_settings.cache_clear()
+        isolated_settings = Settings(_env_file=None)
+        assert isolated_settings.seed_demo_data is False
+        monkeypatch.setattr("app.main.get_settings", lambda: isolated_settings)
 
         engine = create_engine(
             f"sqlite:///{db_file}",
@@ -94,7 +96,8 @@ class TestJwtAndConfigSecurity:
         monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
         monkeypatch.setenv("SECRET_KEY", "unit-test-only-secret-key-minimum-32-bytes!")
         monkeypatch.setenv("SEED_DEMO_DATA", "true")
-        get_settings.cache_clear()
+        demo_settings = Settings(_env_file=None)
+        monkeypatch.setattr("app.main.get_settings", lambda: demo_settings)
 
         engine = create_engine(
             f"sqlite:///{db_file}",

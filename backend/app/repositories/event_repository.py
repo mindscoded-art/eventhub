@@ -112,12 +112,29 @@ class EventRepository:
                 "Cannot delete event with existing bookings; booking history must be preserved"
             ) from exc
 
-    def decrement_seats_atomically(self, event_id: int, tickets: int) -> bool:
-        """Atomically deduct seats in the database only when sufficient capacity exists."""
+    def decrement_seats_atomically(
+        self,
+        event_id: int,
+        tickets: int,
+        *,
+        now: datetime | None = None,
+        expected_price: Decimal | None = None,
+    ) -> bool:
+        """Atomically deduct seats only when capacity, start time, and price match."""
+        current_time = now or utc_now()
+        conditions = [
+            Event.id == event_id,
+            Event.seats_available >= tickets,
+            Event.date_time > current_time,
+        ]
+        if expected_price is not None:
+            conditions.append(Event.ticket_price == expected_price)
+
         stmt = (
             update(Event)
-            .where(Event.id == event_id, Event.seats_available >= tickets)
+            .where(*conditions)
             .values(seats_available=Event.seats_available - tickets)
+            .execution_options(synchronize_session=False)
         )
         result = self.db.execute(stmt)
         return (result.rowcount or 0) == 1
@@ -130,6 +147,7 @@ class EventRepository:
             update(Event)
             .where(Event.id == event_id)
             .values(seats_available=Event.seats_available + seats)
+            .execution_options(synchronize_session=False)
         )
         result = self.db.execute(stmt)
         if (result.rowcount or 0) != 1:

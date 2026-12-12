@@ -1,9 +1,12 @@
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.datetime_utils import utc_now
 from app.models.booking import Booking
+from app.models.event import Event
 
 
 class BookingRepository:
@@ -53,16 +56,30 @@ class BookingRepository:
         self.db.flush()
         return booking
 
-    def mark_cancelled_atomically(self, booking_id: int, user_id: int) -> bool:
-        """Atomically transition a confirmed booking to cancelled for its owner."""
+    def mark_cancelled_atomically(
+        self,
+        booking_id: int,
+        user_id: int,
+        *,
+        now: datetime | None = None,
+    ) -> bool:
+        """Atomically transition a confirmed booking to cancelled before event start."""
+        current_time = now or utc_now()
+        event_still_upcoming = (
+            select(Event.id)
+            .where(Event.id == Booking.event_id, Event.date_time > current_time)
+            .exists()
+        )
         stmt = (
             update(Booking)
             .where(
                 Booking.id == booking_id,
                 Booking.user_id == user_id,
                 Booking.status == "confirmed",
+                event_still_upcoming,
             )
             .values(status="cancelled")
+            .execution_options(synchronize_session=False)
         )
         result = self.db.execute(stmt)
         return (result.rowcount or 0) == 1
