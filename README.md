@@ -123,6 +123,8 @@ Initialize and start the backend API:
 - Swagger UI: `http://127.0.0.1:8000/docs`
 
 > Database tables are created automatically on startup regardless of `SEED_DEMO_DATA`.
+>
+> **Initialising a Clean Database**: If you are upgrading from an earlier local `backend\event_booking.db` created before the `NUMERIC(10, 2)` and `CHECK`/`RESTRICT` constraints were added, back up or remove the old `.db` file (e.g., `Move-Item event_booking.db event_booking.db.bak`) and restart `uvicorn` (or run `.\.venv\Scripts\python -c "from app.db.base import Base; from app.db.session import engine; from app import models; Base.metadata.create_all(bind=engine)"`) to create a fresh schema with all constraints.
 
 ### 2. Frontend Setup
 
@@ -213,10 +215,10 @@ npm run build
 ```
 
 ### Verified Results (2026-12-12)
-- **Backend (`pytest`)**: **59 / 59 passed**, **91% coverage** across auth, events CRUD/search, validation regressions, security config, and multi-threaded SQLite concurrency suites.
-- **Frontend (`vitest`)**: **12 / 12 passed** covering login, registration, error handling, search & filter persistence, ticket quantity/total price calculation, Escape-key/focus accessibility, duplicate-submit prevention, cancellation, admin operations, and 401 session expiry handling.
+- **Backend (`pytest`)**: **65 / 65 passed**, **91% coverage** across auth, events CRUD/search, validation regressions, security config, schema constraint checks, and multi-threaded SQLite concurrency suites.
+- **Frontend (`vitest`)**: **13 / 13 passed** covering login, registration, error handling, search & filter persistence, ticket quantity/total price calculation, Escape-key/focus accessibility, duplicate-submit prevention, cancellation, admin operations, partial metadata edit protection, and 401 session expiry handling.
 - **Production Build (`vite build`)**: Succeeded (`dist/` generated).
-- **Live Full-Stack Smoke Test**: Executed 13 end-to-end checks through Vite (`127.0.0.1:5173`) → FastAPI (`127.0.0.1:8000`) → SQLite; all 13 passed.
+- **Live Full-Stack Smoke Test**: Executed 13 end-to-end checks through Vite (`127.0.0.1:5173`) → FastAPI (`127.0.0.1:8000`) → SQLite prior to the final partial-edit & search-NaN polish; all 13 passed (automated backend/frontend suites were re-run after the final edits).
 
 Full output is recorded in [TEST_REPORT.md](./TEST_REPORT.md).
 
