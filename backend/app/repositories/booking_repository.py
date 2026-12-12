@@ -1,4 +1,6 @@
-from sqlalchemy import select
+from decimal import Decimal
+
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.booking import Booking
@@ -33,7 +35,8 @@ class BookingRepository:
         user_id: int,
         event_id: int,
         tickets: int,
-        total_price: float,
+        total_price: Decimal,
+        commit: bool = True,
     ) -> Booking:
         booking = Booking(
             user_id=user_id,
@@ -43,12 +46,23 @@ class BookingRepository:
             status="confirmed",
         )
         self.db.add(booking)
-        self.db.commit()
-        self.db.refresh(booking)
-        # Ensure relationship is populated for serialization
-        return self.get_by_id(booking.id) or booking
+        if commit:
+            self.db.commit()
+            self.db.refresh(booking)
+            return self.get_by_id(booking.id) or booking
+        self.db.flush()
+        return booking
 
-    def save(self, booking: Booking) -> Booking:
-        self.db.commit()
-        self.db.refresh(booking)
-        return self.get_by_id(booking.id) or booking
+    def mark_cancelled_atomically(self, booking_id: int, user_id: int) -> bool:
+        """Atomically transition a confirmed booking to cancelled for its owner."""
+        stmt = (
+            update(Booking)
+            .where(
+                Booking.id == booking_id,
+                Booking.user_id == user_id,
+                Booking.status == "confirmed",
+            )
+            .values(status="cancelled")
+        )
+        result = self.db.execute(stmt)
+        return (result.rowcount or 0) == 1

@@ -73,4 +73,8 @@ class EventService:
         event = self.event_repo.get_by_id(event_id)
         if event is None:
             raise NotFoundError(f"Event with id {event_id} not found")
+        if self.event_repo.has_bookings(event_id):
+            raise ConflictError(
+                "Cannot delete event with existing bookings; booking history must be preserved"
+            )
         self.event_repo.delete(event)
