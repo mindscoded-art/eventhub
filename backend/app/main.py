@@ -12,15 +12,24 @@ from app.db.seed import seed_initial_data
 from app.db.session import SessionLocal, engine
 
 
-def create_app(seed_on_startup: bool = True) -> FastAPI:
+def create_app(
+    seed_on_startup: bool | None = None,
+    *,
+    db_engine=None,
+    session_factory=None,
+) -> FastAPI:
     """Construct and configure the FastAPI application."""
     settings = get_settings()
+    target_engine = db_engine or engine
+    target_session_factory = session_factory or SessionLocal
+    should_seed = settings.seed_demo_data if seed_on_startup is None else seed_on_startup
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if seed_on_startup:
-            Base.metadata.create_all(bind=engine)
-            db = SessionLocal()
+        # Always ensure schema tables exist; seed demo data only when explicitly enabled.
+        Base.metadata.create_all(bind=target_engine)
+        if should_seed:
+            db = target_session_factory()
             try:
                 seed_initial_data(db)
             finally:

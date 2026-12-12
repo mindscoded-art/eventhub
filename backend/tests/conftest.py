@@ -3,16 +3,23 @@ import tempfile
 from pathlib import Path
 from typing import Generator
 
+# Set an isolated test-only JWT signing secret before importing application modules.
+os.environ["SECRET_KEY"] = "test-only-isolated-jwt-signing-secret-min-32-chars!"
+os.environ["SEED_DEMO_DATA"] = "false"
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import get_settings
 from app.core.security import hash_password
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
 from app.models.user import User
+
+get_settings.cache_clear()
 
 
 @pytest.fixture()
