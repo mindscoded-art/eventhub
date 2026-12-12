@@ -70,6 +70,29 @@ class TestUserRegistration:
         assert response.status_code == 201
         assert response.json()["role"] == "user"
 
+    def test_register_password_exceeding_bcrypt_72_bytes_rejected_gracefully(
+        self, client: TestClient
+    ) -> None:
+        ascii_long = client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Long Pass",
+                "email": "longpass@example.com",
+                "password": "A" * 80,
+            },
+        )
+        assert ascii_long.status_code == 422
+
+        utf8_long = client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Emoji Pass",
+                "email": "emojipass@example.com",
+                "password": "🔐" * 20,  # 20 chars, 80 UTF-8 bytes
+            },
+        )
+        assert utf8_long.status_code == 422
+
 
 class TestUserLoginAndProfile:
     """Tests for POST /api/auth/login and GET /api/auth/me."""
@@ -122,6 +145,18 @@ class TestUserLoginAndProfile:
             json={
                 "email": "nobody@example.com",
                 "password": "SomePassword123!",
+            },
+        )
+        assert response.status_code == 401
+
+    def test_login_with_password_exceeding_72_bytes_returns_401_not_500(
+        self, client: TestClient, regular_user
+    ) -> None:
+        response = client.post(
+            "/api/auth/login",
+            json={
+                "email": regular_user.email,
+                "password": "A" * 80,
             },
         )
         assert response.status_code == 401
