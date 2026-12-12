@@ -130,8 +130,13 @@ class TestEdgeCasesAndIntegrity:
         assert len(search_resp.json()) == 1
 
         delete_resp = client.delete(f"/api/events/{ev['id']}", headers=admin_headers)
-        assert delete_resp.status_code == 204
-        assert client.get("/api/bookings/me", headers=user_headers).json() == []
+        assert delete_resp.status_code == 409
+        assert "booking" in delete_resp.json()["detail"].lower()
+
+        # Booking history must remain intact
+        bookings = client.get("/api/bookings/me", headers=user_headers).json()
+        assert len(bookings) == 1
+        assert bookings[0]["event"]["event_code"] == "COMBO-1"
 
     def test_seed_initial_data_is_idempotent(self, db_session: Session) -> None:
         seed_initial_data(db_session)

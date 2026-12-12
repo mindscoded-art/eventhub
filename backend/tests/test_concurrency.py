@@ -10,13 +10,17 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from app.core.exceptions import ConflictError
+from app.core.exceptions import AppError, ConflictError
+from app.core.security import hash_password
 from app.db.base import Base
+from app.models.user import User
+from app.repositories.booking_repository import BookingRepository
 from app.repositories.event_repository import EventRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import UserRegisterRequest
-from app.schemas.event import EventCreate
+from app.schemas.event import EventCreate, EventUpdate
 from app.services.auth_service import AuthService
+from app.services.booking_service import BookingService
 from app.services.event_service import EventService
 
 
@@ -113,3 +117,252 @@ class TestConcurrentUniqueness:
 
         assert results.count("created") == 1
         assert results.count("conflict") == workers - 1
+
+    def test_concurrent_duplicate_event_code_update_returns_conflict(
+        self, concurrent_session_factory: sessionmaker
+    ) -> None:
+        future_dt = datetime.now(timezone.utc) + timedelta(days=10)
+        setup_session = concurrent_session_factory()
+        try:
+            service = EventService(EventRepository(setup_session))
+            ev1 = service.create_event(
+                EventCreate(
+                    event_code="UPD-RACE-1",
+                    name="Event One",
+                    venue="Hall 1",
+                    category="concert",
+                    date_time=future_dt,
+                    ticket_price=500.0,
+                    seats_available=50,
+                )
+            )
+            ev2 = service.create_event(
+                EventCreate(
+                    event_code="UPD-RACE-2",
+                    name="Event Two",
+                    venue="Hall 2",
+                    category="concert",
+                    date_time=future_dt,
+                    ticket_price=500.0,
+                    seats_available=50,
+                )
+            )
+            ids = [ev1.id, ev2.id]
+        finally:
+            setup_session.close()
+
+        barrier = threading.Barrier(2)
+
+        def attempt_update(event_id: int) -> str:
+            session = concurrent_session_factory()
+            try:
+                service = EventService(EventRepository(session))
+                barrier.wait()
+                service.update_event(event_id, EventUpdate(event_code="SHARED-RACE-CODE"))
+                return "updated"
+            except ConflictError:
+                return "conflict"
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt_update, ids))
+
+        assert results.count("updated") == 1
+        assert results.count("conflict") == 1
+
+
+class TestConcurrentInventoryAndCancellation:
+    """Concurrency tests for last-seat bookings, seat additions, and cancellations."""
+
+    def _seed_event_and_user(
+        self,
+        factory: sessionmaker,
+        *,
+        event_code: str,
+        seats: int,
+    ) -> tuple[int, int]:
+        session = factory()
+        try:
+            user = User(
+                full_name="Concurrent Buyer",
+                email=f"{event_code.lower()}@example.com",
+                hashed_password=hash_password("BuyerPass123!"),
+                role="user",
+            )
+            session.add(user)
+            session.commit()
+            session.refresh(user)
+
+            event_service = EventService(EventRepository(session))
+            event = event_service.create_event(
+                EventCreate(
+                    event_code=event_code,
+                    name=f"Event {event_code}",
+                    venue="Concurrency Arena",
+                    category="concert",
+                    date_time=datetime.now(timezone.utc) + timedelta(days=10),
+                    ticket_price=500.0,
+                    seats_available=seats,
+                )
+            )
+            return user.id, event.id
+        finally:
+            session.close()
+
+    def test_concurrent_bookings_for_last_available_seats_never_overbook(
+        self, concurrent_session_factory: sessionmaker
+    ) -> None:
+        user_id, event_id = self._seed_event_and_user(
+            concurrent_session_factory, event_code="LAST-SEAT", seats=2
+        )
+        workers = 6
+        barrier = threading.Barrier(workers)
+
+        def attempt_book() -> str:
+            session = concurrent_session_factory()
+            try:
+                user = session.get(User, user_id)
+                service = BookingService(
+                    BookingRepository(session), EventRepository(session)
+                )
+                barrier.wait()
+                service.book_tickets(user, event_id, 1)
+                return "booked"
+            except AppError:
+                return "rejected"
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda _: attempt_book(), range(workers)))
+
+        assert results.count("booked") == 2
+        assert results.count("rejected") == workers - 2
+
+        verify_session = concurrent_session_factory()
+        try:
+            event = EventRepository(verify_session).get_by_id(event_id)
+            assert event is not None
+            assert event.seats_available == 0
+            bookings = BookingRepository(verify_session).list_by_user(user_id)
+            assert len(bookings) == 2
+        finally:
+            verify_session.close()
+
+    def test_concurrent_seat_additions_do_not_lose_updates(
+        self, concurrent_session_factory: sessionmaker
+    ) -> None:
+        _user_id, event_id = self._seed_event_and_user(
+            concurrent_session_factory, event_code="ADD-SEATS", seats=10
+        )
+        workers = 8
+        barrier = threading.Barrier(workers)
+
+        def attempt_add() -> None:
+            session = concurrent_session_factory()
+            try:
+                service = BookingService(
+                    BookingRepository(session), EventRepository(session)
+                )
+                barrier.wait()
+                service.add_seats(event_id, 10)
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda _: attempt_add(), range(workers)))
+
+        verify_session = concurrent_session_factory()
+        try:
+            event = EventRepository(verify_session).get_by_id(event_id)
+            assert event is not None
+            assert event.seats_available == 10 + (workers * 10)
+        finally:
+            verify_session.close()
+
+    def test_simultaneous_bookings_and_seat_additions_preserve_inventory(
+        self, concurrent_session_factory: sessionmaker
+    ) -> None:
+        user_id, event_id = self._seed_event_and_user(
+            concurrent_session_factory, event_code="MIX-INV", seats=20
+        )
+        book_workers = 5
+        add_workers = 5
+        barrier = threading.Barrier(book_workers + add_workers)
+
+        def worker(kind: str) -> None:
+            session = concurrent_session_factory()
+            try:
+                service = BookingService(
+                    BookingRepository(session), EventRepository(session)
+                )
+                user = session.get(User, user_id)
+                barrier.wait()
+                if kind == "book":
+                    service.book_tickets(user, event_id, 2)
+                else:
+                    service.add_seats(event_id, 10)
+            finally:
+                session.close()
+
+        tasks = ["book"] * book_workers + ["add"] * add_workers
+        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            list(pool.map(worker, tasks))
+
+        verify_session = concurrent_session_factory()
+        try:
+            event = EventRepository(verify_session).get_by_id(event_id)
+            assert event is not None
+            # 20 initial - (5 * 2 booked) + (5 * 10 added) = 60
+            assert event.seats_available == 60
+        finally:
+            verify_session.close()
+
+    def test_concurrent_cancellations_restore_seats_only_once(
+        self, concurrent_session_factory: sessionmaker
+    ) -> None:
+        user_id, event_id = self._seed_event_and_user(
+            concurrent_session_factory, event_code="CAN-RACE", seats=10
+        )
+        setup_session = concurrent_session_factory()
+        try:
+            user = setup_session.get(User, user_id)
+            booking = BookingService(
+                BookingRepository(setup_session), EventRepository(setup_session)
+            ).book_tickets(user, event_id, 4)
+            booking_id = booking.id
+        finally:
+            setup_session.close()
+
+        workers = 6
+        barrier = threading.Barrier(workers)
+
+        def attempt_cancel() -> str:
+            session = concurrent_session_factory()
+            try:
+                user = session.get(User, user_id)
+                service = BookingService(
+                    BookingRepository(session), EventRepository(session)
+                )
+                barrier.wait()
+                service.cancel_booking(user, booking_id)
+                return "cancelled"
+            except ConflictError:
+                return "conflict"
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda _: attempt_cancel(), range(workers)))
+
+        assert results.count("cancelled") == 1
+        assert results.count("conflict") == workers - 1
+
+        verify_session = concurrent_session_factory()
+        try:
+            event = EventRepository(verify_session).get_by_id(event_id)
+            assert event is not None
+            assert event.seats_available == 10
+        finally:
+            verify_session.close()

@@ -191,6 +191,60 @@ class TestAddSeats:
         )
         assert resp.status_code == 422
 
+    def test_booking_rolls_back_seat_deduction_when_booking_creation_fails(
+        self,
+        db_session,
+        regular_user,
+        admin_headers: dict[str, str],
+        client: TestClient,
+        monkeypatch,
+    ) -> None:
+        event = _create_event(client, admin_headers, event_code="ROLLBACK-1", seats_available=10)
+
+        from app.repositories.booking_repository import BookingRepository
+        from app.repositories.event_repository import EventRepository
+        from app.services.booking_service import BookingService
+
+        booking_repo = BookingRepository(db_session)
+        event_repo = EventRepository(db_session)
+        service = BookingService(booking_repo, event_repo)
+
+        def fail_create(*args, **kwargs):
+            raise RuntimeError("Simulated database failure")
+
+        monkeypatch.setattr(booking_repo, "create", fail_create)
+
+        import pytest
+
+        with pytest.raises(RuntimeError, match="Simulated database failure"):
+            service.book_tickets(regular_user, event["id"], 3)
+
+        db_session.expire_all()
+        persisted_event = event_repo.get_by_id(event["id"])
+        assert persisted_event is not None
+        assert persisted_event.seats_available == 10
+
+    def test_monetary_precision_for_decimal_ticket_prices(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        user_headers: dict[str, str],
+    ) -> None:
+        event = _create_event(
+            client,
+            admin_headers,
+            event_code="MONEY-1",
+            ticket_price=19.99,
+            seats_available=20,
+        )
+        resp = client.post(
+            f"/api/events/{event['id']}/book",
+            json={"tickets": 7},
+            headers=user_headers,
+        )
+        assert resp.status_code == 201
+        assert resp.json()["total_price"] == 139.93
+
 
 class TestMyBookingsAndCancellation:
     """Tests for GET /api/bookings/me and POST /api/bookings/{id}/cancel."""
