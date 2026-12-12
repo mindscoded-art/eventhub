@@ -226,18 +226,20 @@ Full output is recorded in [TEST_REPORT.md](./TEST_REPORT.md).
 
 ## Application Screenshots
 
-> Automated Chrome DevTools screenshot capture was unavailable because Chrome remote debugging was not enabled in this environment. Before final submission, start the app locally and save screenshots into `docs/screenshots/`:
+### 1. Login & Demo Credentials
+![EventHub Login Page](docs/screenshots/Screenshot%20(78).png)
 
-1. `docs/screenshots/01-login.png` — Login view
-2. `docs/screenshots/02-register.png` — Registration form
-3. `docs/screenshots/03-upcoming-events.png` — Upcoming Events dashboard
-4. `docs/screenshots/04-search-filters.png` — Search and filtered results
-5. `docs/screenshots/05-book-modal.png` — Ticket booking modal with live total price
-6. `docs/screenshots/06-booking-success.png` — Updated seat count & booking confirmation toast
-7. `docs/screenshots/07-my-bookings.png` — My Bookings page (confirmed booking)
-8. `docs/screenshots/08-booking-cancelled.png` — Cancelled booking state
-9. `docs/screenshots/09-admin-studio.png` — Admin Studio dashboard
-10. `docs/screenshots/10-admin-event-form.png` — Admin event creation/editing form
+### 2. Upcoming Events Dashboard & Filters (User View)
+![Upcoming Events Dashboard](docs/screenshots/Screenshot%20(79).png)
+
+### 3. My Bookings & Cancellation State
+![My Bookings Page](docs/screenshots/Screenshot%20(80).png)
+
+### 4. Authenticated Admin Dashboard
+![Admin Dashboard Navigation](docs/screenshots/Screenshot%20(81).png)
+
+### 5. Admin Event Studio (Create, Edit, Delete & Add Seats)
+![Admin Event Studio](docs/screenshots/Screenshot%20(82).png)
 
 ---
 
