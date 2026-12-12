@@ -96,8 +96,8 @@ tdd project/
 ## Prerequisites
 
 Tested on:
-- **Python**: `3.14.7` (Python `3.11+` supported)
-- **Node.js**: `v26.13.0` (`20+` supported) & **npm** `11.12.1`
+- **Python**: `3.14.7` (use the tested version for reproducibility)
+- **Node.js**: `v26.13.0` (use the tested version for reproducibility) & **npm** `11.12.1`
 - **Git**: `2.56.0`
 
 ---
@@ -113,7 +113,7 @@ python -m venv .venv
 Copy-Item .env.example .env
 ```
 
-Edit `backend\.env` and set a strong `SECRET_KEY` (at least 32 characters). For local evaluation with sample events and demo accounts, set `SEED_DEMO_DATA=true`.
+Edit `backend\.env` and set a strong `SECRET_KEY` (at least 32 characters). Generate one locally with `python -c "import secrets; print(secrets.token_hex(32))"`. Do not commit the `.env` file. For local evaluation with sample events and demo accounts, set `SEED_DEMO_DATA=true`.
 
 Initialize and start the backend API:
 ```powershell
@@ -124,7 +124,7 @@ Initialize and start the backend API:
 
 > Database tables are created automatically on startup regardless of `SEED_DEMO_DATA`.
 >
-> **Initialising a Clean Database**: If you are upgrading from an earlier local `backend\event_booking.db` created before the `NUMERIC(10, 2)` and `CHECK`/`RESTRICT` constraints were added, back up or remove the old `.db` file (e.g., `Move-Item event_booking.db event_booking.db.bak`) and restart `uvicorn` (or run `.\.venv\Scripts\python -c "from app.db.base import Base; from app.db.session import engine; from app import models; Base.metadata.create_all(bind=engine)"`) to create a fresh schema with all constraints.
+> **Initialising a Clean Database**: If you are upgrading from an earlier local `backend\event_booking.db` created before the `NUMERIC(10, 2)` and `CHECK`/`RESTRICT` constraints were added, stop the backend and back up the old `.db` file (and any associated WAL/SHM files if present) before creating a fresh database (e.g., `Move-Item event_booking.db event_booking.db.bak`) and restart `uvicorn` (or run `.\.venv\Scripts\python -c "from app.db.base import Base; from app.db.session import engine; from app import models; Base.metadata.create_all(bind=engine)"`) to create a fresh schema with all constraints.
 
 ### 2. Frontend Setup
 
@@ -190,13 +190,14 @@ npm run dev
 ## Business Rules & Design Decisions
 
 1. **Unique Event Codes**: `event_code` is trimmed and uppercased, enforced at both service and DB unique-index levels, with explicit `IntegrityError` rollback returning `409 Conflict`.
-2. **Strict Input Validation**: Ticket quantities and seat counts use `StrictInt` (`>= 1` for bookings/additions, `>= 0` for event capacity), rejecting floats and booleans. `EventUpdate` preserves omitted fields while rejecting explicit `null` values (`422 Unprocessable Entity`). Search validates `min_price <= max_price` and `start_date <= end_date`.
+2. **Strict Input Validation**: Ticket quantities and seat counts use `StrictInt` (`>= 1` for bookings/additions, `>= 0` for event capacity), rejecting floats and booleans. `EventUpdate` preserves omitted fields while rejecting explicit `null` values (`422 Unprocessable Entity`). Search rejects non-finite prices and validates `min_price <= max_price` and `start_date <= end_date`.
 3. **Atomic Concurrency & Transactions**:
    - **Ticket Booking**: Uses conditional SQL `UPDATE events SET seats_available = seats_available - :tickets WHERE id = :id AND seats_available >= :tickets` followed by booking insertion inside one transaction; any failure rolls back the seat deduction.
+   - **Concurrent Event Edits**: Booking and cancellation use an immediate SQLite write transaction where applicable, with SQL-level event-start guards and a booking price consistency check. The admin edit form submits only changed metadata and leaves inventory management to the add-seats action.
    - **Seat Addition**: Uses atomic SQL `UPDATE events SET seats_available = seats_available + :seats` to prevent lost updates under concurrent additions or simultaneous bookings.
    - **Booking Cancellation**: Atomically transitions `status` (`WHERE id = :id AND user_id = :uid AND status = 'confirmed'`) and increments `seats_available` in a single transaction, preventing double seat restoration under concurrent cancel calls.
-4. **Event Deletion Policy (Preserving Booking History)**: Events with existing bookings (confirmed or cancelled) cannot be deleted (`409 Conflict`), reinforced with `ForeignKey("events.id", ondelete="RESTRICT")`. Unbooked events can be deleted (`204 No Content`). This avoids silently wiping user financial/booking audit trails while keeping the domain model simple.
-5. **Monetary Precision**: Prices and booking totals are stored as `Numeric(10, 2)` and calculated using `Decimal` (`ROUND_HALF_UP`), preserving exact historical booking totals even if an admin updates an event's ticket price later.
+4. **Event Deletion Policy (Preserving Booking History)**: Events with existing bookings (confirmed or cancelled) cannot be deleted (`409 Conflict`), reinforced with `ForeignKey("events.id", ondelete="RESTRICT")`. Unbooked events can be deleted (`204 No Content`). This avoids silently wiping user booking history while keeping the domain model simple.
+5. **Monetary Precision**: Prices and booking totals are stored as `Numeric(10, 2)` and calculated using `Decimal` (`ROUND_HALF_UP`), preserving historical booking totals to two decimal places even if an admin updates an event's ticket price later.
 
 ---
 
@@ -209,18 +210,18 @@ cd backend
 .\.venv\Scripts\python -m pytest --cov=app --cov-report=term-missing
 
 # Frontend tests & production build
-cd frontend
+cd ../frontend
 npm test
 npm run build
 ```
 
-### Verified Results (2026-12-12)
+### Recorded Test Results (2026-12-12)
 - **Backend (`pytest`)**: **65 / 65 passed**, **91% coverage** across auth, events CRUD/search, validation regressions, security config, schema constraint checks, and multi-threaded SQLite concurrency suites.
 - **Frontend (`vitest`)**: **13 / 13 passed** covering login, registration, error handling, search & filter persistence, ticket quantity/total price calculation, Escape-key/focus accessibility, duplicate-submit prevention, cancellation, admin operations, partial metadata edit protection, and 401 session expiry handling.
 - **Production Build (`vite build`)**: Succeeded (`dist/` generated).
 - **Live Full-Stack Smoke Test**: Executed 13 end-to-end checks through Vite (`127.0.0.1:5173`) → FastAPI (`127.0.0.1:8000`) → SQLite prior to the final partial-edit & search-NaN polish; all 13 passed (automated backend/frontend suites were re-run after the final edits).
 
-Full output is recorded in [TEST_REPORT.md](./TEST_REPORT.md).
+These results are recorded in [TEST_REPORT.md](./TEST_REPORT.md). The full-stack smoke test preceded the final fixes; the automated suites and production build were run again afterward, as reported in the project records.
 
 ---
 
@@ -245,9 +246,9 @@ Full output is recorded in [TEST_REPORT.md](./TEST_REPORT.md).
 
 ## Known Limitations
 
-- SQLite with WAL mode handles single-node local concurrency safely, but horizontal multi-instance deployments would require moving `DATABASE_URL` to a client-server database such as PostgreSQL.
+- SQLite with WAL mode is suitable for this local, single-node application. A multi-instance deployment would require reviewing database and transaction behaviour, and potentially migrating to a client-server database such as PostgreSQL.
 - `backend/app/db/create_admin.py` is an interactive CLI utility and does not have automated CLI tests.
-- Live browser screenshots in `docs/screenshots/` and final raw prompt exports in `prompts/` require manual capture/export before submission.
+- Automated browser screenshot capture was unavailable; the README references manually captured application screenshots.
 
 ---
 
@@ -275,5 +276,12 @@ Full output is recorded in [TEST_REPORT.md](./TEST_REPORT.md).
   - Node.js v26 + `jsdom` lacked `localStorage` without `--localstorage-file`, resolved with an isolated storage shim in `frontend/src/test/setup.js`.
   - Automated browser screenshots could not run because Chrome remote debugging was inactive on the host machine.
 
-### Personal Reflection *(to be completed personally before submission)*
-- `[Add your personal reflection on reviewing the codebase, understanding the concurrency/transaction trade-offs, and what you learned about TDD + AI-assisted engineering.]`
+### Personal Reflection
+
+I used Antigravity to develop EventHub and ChatGPT to review the implementation against the assessment requirements. The review helped identify issues beyond the basic working features, particularly concurrent ticket bookings, cancellation, input validation and secure configuration. The subsequent improvement cycles showed how regression tests can guide targeted fixes rather than requiring a complete rewrite.
+
+AI assistance accelerated implementation and debugging, but generated code and reported results still need to be checked. This project reinforced the importance of understanding database transactions, authorization, and the reasoning behind tests when working with AI-assisted software development.
+
+### AI Conversation History
+
+The `prompts/` directory is designated for the original AI conversation records or public conversation share links used during the assessment. These records should be retained in their original format without summarisation or reconstruction, with only permitted sensitive information redacted. This README describes AI usage and is not a substitute for the original conversation records.

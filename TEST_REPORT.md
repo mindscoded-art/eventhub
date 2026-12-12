@@ -1,4 +1,6 @@
-# Test Report — EventHub Event Ticket Booking System
+# Test Report — EventHub
+
+Event Ticket Booking System | Incubyte TDD Kata
 
 - **Execution Date**: 2026-12-12
 - **Operating System**: Windows
@@ -8,6 +10,8 @@
 ---
 
 ## Summary
+
+This report records the supplied test execution results dated 12 December 2026. The automated suites and production build are reported for the final code changes; the full-stack smoke test predates the final changes.
 
 | Check | Command | Executed | Passed | Failed | Skipped | Status / Coverage |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -155,8 +159,39 @@ dist/assets/index-j4hOndAy.js   270.79 kB │ gzip: 81.46 kB
 
 ---
 
-## 3. Known Limitations
+## 3. Reproduction Instructions
+
+Run these commands in separate PowerShell terminals from the repository root after completing the setup in [README.md](README.md).
+
+**Backend:**
+
+```powershell
+cd backend
+.\.venv\Scripts\python -m pytest -v --cov=app --cov-report=term-missing
+```
+
+**Frontend:**
+
+```powershell
+cd frontend
+npm test
+npm run build
+```
+
+## 4. Coverage and Verification Notes
+
+- Backend statement coverage: 726 of 795 statements covered (91% rounded); 69 statements missed.
+- The backend output reports one warning; its details were not included in the supplied log.
+- Frontend coverage percentages were not recorded. The 13 passing tests are a test count, not a coverage measure.
+- The full-stack smoke test was reported as passing before the final changes. A new full-stack smoke run would be needed to verify the final revision end to end.
+
+## 5. Known Limitations
 
 - `backend/app/db/create_admin.py` is a standalone CLI helper (`0%` automated coverage).
 - Live Chrome UI screenshots were not captured automatically because Chrome remote debugging (`chrome://inspect/#remote-debugging`) was disabled in the local browser environment.
 - The 13-step full-stack HTTP smoke test was executed prior to the final search-`NaN` and `AdminStudioView` partial-edit commits; all 65 backend tests and 13 frontend tests ran after those final edits.
+
+
+## 6. Conclusion
+
+The recorded final automated run reports all 78 backend and frontend tests passing, with no failures or skips reported, and a successful frontend production build. The earlier 13-check smoke test also passed. The limitations above remain applicable.
