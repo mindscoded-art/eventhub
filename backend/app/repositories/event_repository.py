@@ -1,9 +1,11 @@
 from datetime import datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.datetime_utils import ensure_utc, utc_now
+from app.core.exceptions import ConflictError
 from app.models.event import Event
 
 
@@ -63,14 +65,25 @@ class EventRepository:
     def create(self, data: dict) -> Event:
         event = Event(**data)
         self.db.add(event)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ConflictError(
+                f"Event code '{data.get('event_code', '')}' already exists"
+            ) from exc
         self.db.refresh(event)
         return event
 
     def update(self, event: Event, updates: dict) -> Event:
         for field, value in updates.items():
             setattr(event, field, value)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            code = updates.get("event_code", event.event_code)
+            raise ConflictError(f"Event code '{code}' already exists") from exc
         self.db.refresh(event)
         return event
 
