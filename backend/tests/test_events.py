@@ -244,6 +244,68 @@ class TestEventsCrudAndRules:
         )
         assert bad_seats.status_code == 422
 
+        bool_seats = client.post(
+            "/api/events",
+            json=_sample_event_payload(event_code="BAD-3", seats_available=True),
+            headers=admin_headers,
+        )
+        assert bool_seats.status_code == 422
+
+        float_seats = client.post(
+            "/api/events",
+            json=_sample_event_payload(event_code="BAD-4", seats_available=12.5),
+            headers=admin_headers,
+        )
+        assert float_seats.status_code == 422
+
+        whitespace_name = client.post(
+            "/api/events",
+            json=_sample_event_payload(event_code="BAD-5", name="   "),
+            headers=admin_headers,
+        )
+        assert whitespace_name.status_code == 422
+
+        non_finite_price = client.post(
+            "/api/events",
+            json=_sample_event_payload(event_code="BAD-6", ticket_price="NaN"),
+            headers=admin_headers,
+        )
+        assert non_finite_price.status_code == 422
+
+    def test_update_event_rejects_explicit_null_values_without_mutating_record(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        user_headers: dict[str, str],
+    ) -> None:
+        created = client.post(
+            "/api/events",
+            json=_sample_event_payload(event_code="NULL-GUARD", name="Original Name"),
+            headers=admin_headers,
+        ).json()
+
+        for field in [
+            "event_code",
+            "name",
+            "venue",
+            "category",
+            "date_time",
+            "ticket_price",
+            "seats_available",
+        ]:
+            resp = client.put(
+                f"/api/events/{created['id']}",
+                json={field: None},
+                headers=admin_headers,
+            )
+            assert resp.status_code == 422, f"Expected 422 for null {field}, got {resp.status_code}"
+
+        # Record must remain intact after rejected updates
+        events = client.get("/api/events", headers=user_headers).json()
+        matched = next(ev for ev in events if ev["id"] == created["id"])
+        assert matched["name"] == "Original Name"
+        assert matched["event_code"] == "NULL-GUARD"
+
 
 class TestEventSearch:
     """Tests for GET /api/events/search."""
@@ -319,3 +381,24 @@ class TestEventSearch:
         )
         assert by_date.status_code == 200
         assert [e["event_code"] for e in by_date.json()] == ["CON-1", "SPT-1"]
+
+    def test_search_rejects_invalid_price_and_date_ranges(
+        self, client: TestClient, user_headers: dict[str, str]
+    ) -> None:
+        bad_price = client.get(
+            "/api/events/search",
+            params={"min_price": 2000, "max_price": 500},
+            headers=user_headers,
+        )
+        assert bad_price.status_code == 400
+        assert "price" in bad_price.json()["detail"].lower()
+
+        start = (datetime.now(timezone.utc) + timedelta(days=20)).isoformat()
+        end = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+        bad_date = client.get(
+            "/api/events/search",
+            params={"start_date": start, "end_date": end},
+            headers=user_headers,
+        )
+        assert bad_date.status_code == 400
+        assert "date" in bad_date.json()["detail"].lower()
