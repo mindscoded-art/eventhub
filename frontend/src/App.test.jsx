@@ -354,6 +354,44 @@ describe("EventHub Frontend Components & Workflows", () => {
     });
   });
 
+  it("submits only modified metadata fields on event edit and omits stale seats_available", async () => {
+    localStorage.setItem("eventhub_token", "admin-token");
+    const putBodies = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((url, options = {}) => {
+      if (url.endsWith("/auth/me")) {
+        return jsonResponse({ id: 9, full_name: "Admin", email: "admin@eventhub.com", role: "admin" });
+      }
+      if (url.endsWith("/events/1") && options.method === "PUT") {
+        putBodies.push(JSON.parse(options.body));
+        return jsonResponse({ ...SAMPLE_EVENTS[0], name: "Updated Tour", ticket_price: 1800 });
+      }
+      if (url.includes("/events")) {
+        return jsonResponse(SAMPLE_EVENTS);
+      }
+      if (url.endsWith("/bookings/me")) return jsonResponse([]);
+      return jsonResponse({}, 404);
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /admin studio/i }));
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^edit$/i })[0]);
+    expect(screen.getByLabelText(/seats available/i)).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Event Name"), { target: { value: "Updated Tour" } });
+    fireEvent.change(screen.getByLabelText("Ticket Price (₹)"), { target: { value: "1800" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(putBodies).toHaveLength(1);
+    });
+    expect(putBodies[0]).toEqual({
+      name: "Updated Tour",
+      ticket_price: 1800,
+    });
+    expect("seats_available" in putBodies[0]).toBe(false);
+  });
+
   it("clears invalid auth state and redirects to login on expired 401 response", async () => {
     localStorage.setItem("eventhub_token", "expired-token");
     vi.spyOn(globalThis, "fetch").mockImplementation(() =>
