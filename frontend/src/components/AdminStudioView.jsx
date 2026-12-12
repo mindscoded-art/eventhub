@@ -29,6 +29,7 @@ export function AdminStudioView({
 }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [editingId, setEditingId] = useState(null);
+  const [editingEvent, setEditingEvent] = useState(null);
   const [seatInputs, setSeatInputs] = useState({});
   const [seatError, setSeatError] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -36,6 +37,7 @@ export function AdminStudioView({
 
   const handleEditClick = (ev) => {
     setEditingId(ev.id);
+    setEditingEvent(ev);
     setConfirmDeleteId(null);
     setForm({
       event_code: ev.event_code,
@@ -50,12 +52,48 @@ export function AdminStudioView({
 
   const resetForm = () => {
     setEditingId(null);
+    setEditingEvent(null);
     setForm(EMPTY_FORM);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
+
+    if (editingId && editingEvent) {
+      // Submit only modified metadata fields; inventory changes use atomic Add Seats.
+      const updates = {};
+      if (form.event_code.trim().toUpperCase() !== editingEvent.event_code) {
+        updates.event_code = form.event_code;
+      }
+      if (form.name.trim() !== editingEvent.name) {
+        updates.name = form.name;
+      }
+      if (form.venue.trim() !== editingEvent.venue) {
+        updates.venue = form.venue;
+      }
+      if (form.category !== editingEvent.category) {
+        updates.category = form.category;
+      }
+      if (form.date_time !== toLocalInputValue(editingEvent.date_time)) {
+        updates.date_time = new Date(form.date_time).toISOString();
+      }
+      if (Number(form.ticket_price) !== Number(editingEvent.ticket_price)) {
+        updates.ticket_price = Number(form.ticket_price);
+      }
+
+      if (Object.keys(updates).length === 0) {
+        resetForm();
+        return;
+      }
+
+      const ok = await onUpdateEvent(editingId, updates);
+      if (ok) {
+        resetForm();
+      }
+      return;
+    }
+
     const payload = {
       event_code: form.event_code,
       name: form.name,
@@ -66,10 +104,7 @@ export function AdminStudioView({
       seats_available: Number(form.seats_available),
     };
 
-    const ok = editingId
-      ? await onUpdateEvent(editingId, payload)
-      : await onCreateEvent(payload);
-
+    const ok = await onCreateEvent(payload);
     if (ok) {
       resetForm();
     }
@@ -232,18 +267,19 @@ export function AdminStudioView({
           </div>
           <div>
             <label htmlFor="admin-event-seats" className="block text-xs text-slate-300 mb-1">
-              Seats Available
+              {editingId ? "Seats Available (use Add Seats)" : "Seats Available"}
             </label>
             <input
               id="admin-event-seats"
               type="number"
               min="0"
               step="1"
-              required
+              required={!editingId}
+              disabled={Boolean(editingId)}
               value={form.seats_available}
               onChange={(e) => setForm({ ...form, seats_available: e.target.value })}
               placeholder="150"
-              className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-50 disabled:cursor-not-allowed"
             />
           </div>
           <div className="flex items-end">
