@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.datetime_utils import ensure_utc, utc_now
@@ -77,3 +77,13 @@ class EventRepository:
     def delete(self, event: Event) -> None:
         self.db.delete(event)
         self.db.commit()
+
+    def decrement_seats_atomically(self, event_id: int, tickets: int) -> bool:
+        """Atomically deduct seats only when sufficient capacity exists."""
+        stmt = (
+            update(Event)
+            .where(Event.id == event_id, Event.seats_available >= tickets)
+            .values(seats_available=Event.seats_available - tickets)
+        )
+        result = self.db.execute(stmt)
+        return (result.rowcount or 0) == 1

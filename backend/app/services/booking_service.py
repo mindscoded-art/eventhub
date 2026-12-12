@@ -33,7 +33,11 @@ class BookingService:
             )
 
         total_price = round(event.ticket_price * tickets, 2)
-        event.seats_available -= tickets
+        if not self.event_repo.decrement_seats_atomically(event.id, tickets):
+            raise AppError(
+                f"Requested {tickets} tickets, but insufficient seats remain",
+                status_code=400,
+            )
 
         return self.booking_repo.create(
             user_id=user.id,

@@ -5,6 +5,27 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.datetime_utils import ensure_utc
 
 
+def _clean_code(value: str) -> str:
+    cleaned = value.strip().upper()
+    if len(cleaned) < 2:
+        raise ValueError("Event code must be at least 2 characters")
+    return cleaned
+
+
+def _clean_text(value: str) -> str:
+    cleaned = value.strip()
+    if len(cleaned) < 2:
+        raise ValueError("Field must contain at least 2 characters")
+    return cleaned
+
+
+def _clean_category(value: str) -> str:
+    cleaned = value.strip().lower()
+    if len(cleaned) < 2:
+        raise ValueError("Category must be at least 2 characters")
+    return cleaned
+
+
 class EventBase(BaseModel):
     """Shared validation rules for event payloads."""
 
@@ -19,26 +40,17 @@ class EventBase(BaseModel):
     @field_validator("event_code")
     @classmethod
     def normalize_event_code(cls, value: str) -> str:
-        cleaned = value.strip().upper()
-        if len(cleaned) < 2:
-            raise ValueError("Event code must be at least 2 characters")
-        return cleaned
+        return _clean_code(value)
 
     @field_validator("name", "venue")
     @classmethod
     def strip_text_fields(cls, value: str) -> str:
-        cleaned = value.strip()
-        if len(cleaned) < 2:
-            raise ValueError("Field must contain at least 2 characters")
-        return cleaned
+        return _clean_text(value)
 
     @field_validator("category")
     @classmethod
     def normalize_category(cls, value: str) -> str:
-        cleaned = value.strip().lower()
-        if len(cleaned) < 2:
-            raise ValueError("Category must be at least 2 characters")
-        return cleaned
+        return _clean_category(value)
 
     @field_validator("date_time")
     @classmethod
@@ -64,32 +76,17 @@ class EventUpdate(BaseModel):
     @field_validator("event_code")
     @classmethod
     def normalize_event_code(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip().upper()
-        if len(cleaned) < 2:
-            raise ValueError("Event code must be at least 2 characters")
-        return cleaned
+        return _clean_code(value) if value is not None else None
 
     @field_validator("name", "venue")
     @classmethod
     def strip_text_fields(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        if len(cleaned) < 2:
-            raise ValueError("Field must contain at least 2 characters")
-        return cleaned
+        return _clean_text(value) if value is not None else None
 
     @field_validator("category")
     @classmethod
     def normalize_category(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip().lower()
-        if len(cleaned) < 2:
-            raise ValueError("Category must be at least 2 characters")
-        return cleaned
+        return _clean_category(value) if value is not None else None
 
     @field_validator("date_time")
     @classmethod
